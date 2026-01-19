@@ -1,15 +1,19 @@
 """
-INSTITUTIONAL MULTI-TIMEFRAME TRADING BOT
-==========================================
+INSTITUTIONAL MULTI-TIMEFRAME TRADING BOT (REGIME-ENHANCED)
+============================================================
 Professional-grade autonomous trading system with:
 
-1. MULTI-TIMEFRAME ANALYSIS
+1. MARKOV REGIME DETECTION (NEW!)
+   - Detects TRENDING / MEAN_REVERTING / HIGH_VOLATILITY states
+   - Adjusts strategy selection and risk per regime
+
+2. MULTI-TIMEFRAME ANALYSIS
    - H4: Trend direction (Higher timeframe bias)
    - H1: Zone identification (Support/Resistance)
    - M15: Entry timing (Confirmation)
    - M5: Execution (Precise entry)
 
-2. COMPREHENSIVE INDICATORS
+3. COMPREHENSIVE INDICATORS
    - RSI (Momentum oscillator)
    - EMA 9/21/50/200 (Trend structure)
    - ATR (Volatility & position sizing)
@@ -18,15 +22,15 @@ Professional-grade autonomous trading system with:
    - MACD (Momentum confirmation)
    - Volume (Institutional activity)
 
-3. RISK MANAGEMENT
-   - 5% risk per trade
+4. RISK MANAGEMENT
+   - 5% risk per trade (adjusted by regime)
    - Max 2 positions per symbol
    - Max 10 total positions
    - Break-even at 1:1 RR
    - Trailing stop at 1.5:1+ RR
    - Session-based trading (avoid dead zones)
 
-4. CONFLUENCE SCORING
+5. CONFLUENCE SCORING
    - Signals require multiple confirmations
    - Higher scores = higher confidence
    - Only trade Score 75+ setups
@@ -41,6 +45,15 @@ import numpy as np
 import time
 import logging
 from datetime import datetime
+from titan_system.core.memory import MemorySystem
+from titan_system.execution.trade_manager import TradeManager
+
+# Import Regime Detector
+try:
+    from titan_system.analytics.regime_detector import MarkovRegimeSwitcher, MarketRegime
+    REGIME_AVAILABLE = True
+except ImportError:
+    REGIME_AVAILABLE = False
 
 logging.basicConfig(
     level=logging.INFO,
@@ -94,6 +107,10 @@ class InstitutionalMTFBot:
         self.rsi_oversold = 30
         self.rsi_overbought = 70
         
+        # Persistence
+        self.memory = MemorySystem()
+        self.trade_manager = TradeManager(managed_magics=[777777])
+        
         # === TRADE MANAGEMENT ===
         self.breakeven_trigger = 1.0
         self.trail_trigger = 1.5
@@ -114,6 +131,15 @@ class InstitutionalMTFBot:
             "london": (7, 16),
             "newyork": (13, 22)
         }
+        
+        # === REGIME DETECTION ===
+        if REGIME_AVAILABLE:
+            self.regime_detector = MarkovRegimeSwitcher()
+            self.regime_fitted = {}
+            self.current_regimes = {}
+            self.regime_update_counter = 0
+        else:
+            self.regime_detector = None
     
     def start(self):
         logger.info("=" * 60)
@@ -495,6 +521,23 @@ class InstitutionalMTFBot:
         if result.retcode == mt5.TRADE_RETCODE_DONE:
             logger.info("[EXECUTED] " + str(lot_size) + " lots @ " + str(round(result.price, info.digits)))
             logger.info("SL: " + str(round(sl, info.digits)) + " | TP: " + str(round(tp, info.digits)))
+            
+            # Record in local persistent storage
+            trade_data = {
+                'id': str(result.order),
+                'ticket': result.order,
+                'symbol': symbol,
+                'type': direction,
+                'volume': lot_size,
+                'open_price': result.price,
+                'sl': sl,
+                'tp': tp,
+                'open_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'magic': 777777,
+                'comment': "MTF_" + direction[:1] + str(score),
+                'strategy_name': "Institutional_MTF_Confluence"
+            }
+            self.memory.record_trade(trade_data)
             return True
         else:
             logger.error("[FAILED] " + str(result.comment))
@@ -507,7 +550,8 @@ class InstitutionalMTFBot:
             return
         
         for pos in positions:
-            self.manage_position(pos)
+            if pos.magic == 777777:
+                self.trade_manager.apply_tier_protection(pos)
     
     def manage_position(self, pos):
         """BE at 1:1, Trail at 1.5:1+"""

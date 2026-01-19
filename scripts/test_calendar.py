@@ -1,33 +1,39 @@
+"""Quick test of economic calendar and news"""
+from finvizfinance.news import News
+from finvizfinance.calendar import Calendar
+import pandas as pd
 
-import MetaTrader5 as mt5
-from datetime import datetime
-import sys
-import os
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from config.settings import settings
+print("=" * 70)
+print("FINVIZ ECONOMIC CALENDAR & NEWS TEST")
+print("=" * 70)
 
-def test_calendar():
-    if not mt5.initialize():
-        print("MT5 Init Failed")
-        return
+# Test news
+print("\n--- MARKET NEWS ---")
+try:
+    n = News()
+    data = n.get_news()
+    news_df = pd.DataFrame(data['news'])
+    print(f"Found {len(news_df)} news items")
+    print("\nLatest Headlines:")
+    for i, row in news_df.head(10).iterrows():
+        title = row.get('Title', str(row.iloc[1]) if len(row) > 1 else 'No title')
+        date = row.get('Date', str(row.iloc[0]) if len(row) > 0 else 'No date')
+        print(f"  [{date}] {title[:65]}...")
+except Exception as e:
+    print(f"News error: {e}")
 
-    # Login
-    mt5.login(login=settings.mt5_login, password=settings.mt5_password, server=settings.mt5_server)
+# Test calendar
+print("\n--- ECONOMIC CALENDAR ---")
+try:
+    c = Calendar()
+    cal_df = c.calendar()
+    if cal_df.empty:
+        print("Calendar empty (likely weekend/market closed)")
+    else:
+        print(f"Found {len(cal_df)} events")
+        print(cal_df.head(10))
+except Exception as e:
+    print(f"Calendar error: {e}")
 
-    print("Checking Economic Calendar...")
-    try:
-        # Get events for this week
-        now = datetime.now()
-        events = mt5.calendar_value(now, now)
-        if events:
-            print(f"Found {len(events)} events today.")
-        else:
-            print("No events found via mt5.calendar_value (might not be supported by broker).")
-            
-    except Exception as e:
-        print(f"Error accessing calendar: {e}")
-    
-    mt5.shutdown()
-
-if __name__ == "__main__":
-    test_calendar()
+print("\n" + "=" * 70)
+print("VALIDATION COMPLETE")

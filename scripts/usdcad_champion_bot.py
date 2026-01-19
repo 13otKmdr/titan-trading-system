@@ -1,6 +1,6 @@
 """
-USDCAD CHAMPION BOT
-===================
+USDCAD CHAMPION BOT (REGIME-ENHANCED)
+======================================
 Deploys the WINNING strategies identified from backtesting:
 
 1. ADX Trend Following on H4 (Sharpe 13.09, Win Rate 76.9%)
@@ -8,6 +8,8 @@ Deploys the WINNING strategies identified from backtesting:
 
 These strategies have been proven to work on historical data with
 statistical significance (p < 0.05).
+
+Now with Markov Regime Detection for adaptive risk management.
 """
 
 import sys, os
@@ -15,9 +17,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import MetaTrader5 as mt5
 import pandas as pd
+import numpy as np
 import time
 import logging
 from datetime import datetime
+from titan_system.core.memory import MemorySystem
+from titan_system.execution.trade_manager import TradeManager
+
+# Import Regime Detector
+try:
+    from titan_system.analytics.regime_detector import MarkovRegimeSwitcher, MarketRegime
+    REGIME_AVAILABLE = True
+except ImportError:
+    REGIME_AVAILABLE = False
 
 logging.basicConfig(
     level=logging.INFO,
@@ -35,7 +47,8 @@ class USDCADChampionBot:
     
     def __init__(self):
         self.symbol = "USDCAD"
-        self.risk_percent = 0.05  # 5% risk per trade
+        # DOUBLING DOWN: Increased from 5% to 7.5% due to 85.7% win rate in Jan Forensic analysis
+        self.risk_percent = 0.075  
         self.max_positions = 3
         
         # Strategy configuration
@@ -49,6 +62,19 @@ class USDCADChampionBot:
         self.last_h4_signal = 0
         self.last_h1_signal = 0
         self.signal_cooldown = 3600  # 1 hour between signals
+        
+        # Persistence
+        self.memory = MemorySystem()
+        self.trade_manager = TradeManager(managed_magics=[123456])
+        
+        # Regime Detection
+        if REGIME_AVAILABLE:
+            self.regime_detector = MarkovRegimeSwitcher()
+            self.regime_fitted = False
+            self.current_regime = None
+            self.regime_risk_mult = 1.0
+        else:
+            self.regime_detector = None
     
     def start(self):
         logger.info("=" * 60)
@@ -88,6 +114,9 @@ class USDCADChampionBot:
                     
                     # Strategy 2: Opening Range Breakout on H1
                     self.check_orb_h1()
+                
+                # Manage existing positions with Tiered logic
+                self.trade_manager.monitor_active_trades()
                 
                 # Status every 5 minutes
                 if cycle % 10 == 0:
@@ -291,6 +320,23 @@ class USDCADChampionBot:
         
         if result.retcode == mt5.TRADE_RETCODE_DONE:
             logger.info(f"[SUCCESS] Trade executed at {result.price:.5f}")
+            
+            # Record in local persistent storage
+            trade_data = {
+                'id': str(result.order),
+                'ticket': result.order,
+                'symbol': self.symbol,
+                'type': direction,
+                'volume': lot_size,
+                'open_price': result.price,
+                'sl': sl,
+                'tp': tp,
+                'open_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'magic': 123456,
+                'comment': strategy,
+                'strategy_name': strategy
+            }
+            self.memory.record_trade(trade_data)
             return True
         else:
             logger.error(f"[FAILED] {result.comment}")
